@@ -1,0 +1,13 @@
+{
+  "default_agent": "opencode",
+  "default_timeout_seconds": 300,
+  "permission_policy": "forward",
+  "mcp_servers": [],
+  "agents": {
+    "opencode": {
+      "command": "opencode",
+      "args": ["acp"],
+      "description": "OpenCode coding agent via ACP"
+    }
+  }
+}
