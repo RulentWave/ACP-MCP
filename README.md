@@ -72,6 +72,34 @@ Supported `--permission-policy` values for answering ACP `session/request_permis
 
 Session IDs returned by the bridge are namespaced as `<agent>:<upstream_session_id>` so multiple agents emitting identical upstream IDs (e.g., `sess_1`) never collide.
 
+## Async Execution (MCP Tasks `2025-11-25`)
+
+The server implements the MCP `2025-11-25` Tasks specification (SEP-1686) for `run_agent` and `prompt_session` (`execution.taskSupport: "optional"`). All other tools remain synchronous (`taskSupport: "forbidden"`).
+
+1. **Start a background task** by adding `"task": {}` (or `"task": { "ttl": 300000 }`, clamped to `[1, 3600000]` ms and measured from terminal transition; `ttl: null` uses the default `300000` ms) to `tools/call.params`:
+   ```json
+   {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "method": "tools/call",
+     "params": {
+       "name": "run_agent",
+       "arguments": { "prompt": "Refactor auth.py", "cwd": "/path/to/repo" },
+       "task": { "ttl": 300000 }
+     }
+   }
+   ```
+   The server responds immediately with a `CreateTaskResult` (`{ "task": { "taskId": "...", "status": "working", "statusMessage": "Running run_agent...", "createdAt": "...", "lastUpdatedAt": "...", "ttl": 300000, "pollInterval": 500 } }`) so the caller can keep working while the subagent runs.
+2. **Manage & retrieve tasks** using standard MCP Tasks methods:
+   - `tasks/get` `{ "taskId": "..." }` — poll current status (`working`, `input_required`, `completed`, `failed`, `cancelled`) and `statusMessage`
+   - `tasks/result` `{ "taskId": "..." }` — wait for completion and return the tool's `CallToolResult` tagged with `_meta["io.modelcontextprotocol/related-task"]` (returns JSON-RPC error `-32603` if the task was cancelled)
+   - `tasks/list` `{ "cursor": "..." }` — list stored tasks (paginated)
+   - `tasks/cancel` `{ "taskId": "..." }` — cancel a running task (propagates ACP `session/cancel` and clears pending permissions)
+3. **Status notifications & permissions**:
+   - The server always pushes `notifications/tasks/status` on state transitions (independent of `logging/setLevel`).
+   - When `--permission-policy forward` queues a `session/request_permission` during a background task, the task transitions to `input_required` and emits `notifications/message` (respecting `logging/setLevel`) tagged with `io.modelcontextprotocol/related-task`. After the caller resolves it via `respond_permission`, the task returns to `working` until completion.
+   - `capabilities.tasks` and `execution.taskSupport` are advertised only when protocol version `2025-11-25` is negotiated.
+
 ## Running Tests
 
 ```bash
